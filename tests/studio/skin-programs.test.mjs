@@ -136,6 +136,180 @@ test('a slow secondary program delays the first draw even when the skin is cache
   assert.equal(skin.ready,undefined)
 })
 
+test('only first use of an unseen detail combination primes before the live link',async()=>{
+  const material=new MeshStandardMaterial(),calls=[]
+  const skin=skinPrograms(fakeRenderer(),first=>{
+    calls.push(first?'initial':'submit')
+    return [{isReady:()=>true}]
+  },()=>calls.push('draw'),()=>{
+    calls.push('prime')
+    return {ready:()=>true,dispose:()=>calls.push('release')}
+  })
+  const show=async(feet,hands)=>{
+    setSkinDetails(material,feet,hands)
+    skin.defer(material)
+    await skin.ready
+  }
+  // A saved project may already have both layers when the stage opens.
+  await show(true,true)
+  await show(false,false)
+  assert.deepEqual(calls.splice(0),['initial','submit'])
+  for(const pair of [[true,false],[false,true]]){
+    await show(...pair)
+    assert.deepEqual(calls.splice(0),['prime','release','submit','draw'])
+  }
+  await show(true,true)
+  await show(true,false)
+  await show({left:{}},false)
+  assert.deepEqual(calls,['submit','submit'])
+})
+
+test('a saved detail warms once per output pass and environment, independent of slider values',async()=>{
+  const material=new MeshStandardMaterial()
+  setSkinDetails(material,true,true)
+  let primes=0,submits=0
+  const skin=skinPrograms(fakeRenderer(),()=>{
+    submits++
+    return [{isReady:()=>true}]
+  },()=>{},()=>{
+    primes++
+    return {ready:()=>true,dispose(){}}
+  })
+  const show=async(pass,map=null)=>{
+    skin.defer(material,map,pass)
+    await skin.ready
+  }
+  await show('screen')
+  await show('linear-shadows')
+  await show('linear')
+  await show('linear',{})
+  await show('linear',{})
+  await show('linear-shadows')
+  await show('screen')
+  assert.equal(primes,3)
+  assert.equal(submits,7)
+})
+
+test('skinReady covers both links even when the live context misses the shared cache',async()=>{
+  const material=new MeshStandardMaterial()
+  let submitted,live=false,draws=0,disposed=false
+  const next=new Promise(resolve=>{submitted=resolve})
+  const skin=skinPrograms(fakeRenderer(),first=>{
+    if(!first)submitted()
+    return [{isReady:()=>first||live}]
+  },()=>draws++,()=>({ready:()=>true,dispose:()=>{disposed=true}}))
+  setSkinDetails(material,false,false)
+  skin.defer(material)
+  setSkinDetails(material,true,true)
+  assert.ok(skin.defer(material))
+  const pending=skin.ready
+  await next
+  assert.equal(disposed,true)
+  assert.equal(skin.ready,pending)
+  assert.equal(draws,0)
+  live=true
+  await pending
+  assert.equal(draws,1)
+  assert.equal(skin.ready,undefined)
+})
+
+test('rapid toggles skip intermediate compiles and can be canceled before allocation',async()=>{
+  const material=new MeshStandardMaterial()
+  let submissions=0,started=0,draws=0
+  const skin=skinPrograms(fakeRenderer(),()=>{
+    submissions++
+    return [{isReady:()=>true}]
+  },()=>draws++,()=>{
+    started++
+    return {ready:()=>true,dispose(){}}
+  })
+  setSkinDetails(material,false,false)
+  skin.defer(material)
+  setSkinDetails(material,false,true)
+  skin.defer(material)
+  const old=skin.ready
+  assert.ok(old)
+  setSkinDetails(material,true,true)
+  skin.defer(material)
+  const last=skin.ready
+  skin.cancel()
+  await Promise.all([old,last])
+  assert.equal(started,0)
+  assert.equal(submissions,1)
+  assert.equal(draws,0)
+})
+
+test('an in-flight link survives a canceled edit and is reused without a stale draw',async()=>{
+  const material=new MeshStandardMaterial(),calls=[]
+  let notify,linked=false
+  const started=new Promise(resolve=>{notify=resolve})
+  const skin=skinPrograms(fakeRenderer(),first=>{
+    calls.push(first?'initial':'submit')
+    return [{isReady:()=>true}]
+  },()=>calls.push('draw'),()=>{
+    calls.push('prime')
+    notify()
+    return {ready:()=>linked,dispose:()=>calls.push('release')}
+  })
+  setSkinDetails(material,false,false)
+  skin.defer(material)
+  setSkinDetails(material,false,true)
+  skin.defer(material)
+  const old=skin.ready
+  await started
+  skin.defer(null)
+  await old
+  assert.deepEqual(calls,['initial','prime'])
+  skin.defer(material)
+  linked=true
+  await skin.ready
+  assert.deepEqual(calls,['initial','prime','release','submit','draw'])
+})
+
+test('a lost viewport stops waiting without submitting the primed material',async()=>{
+  const renderer=fakeRenderer(),gl=renderer.getContext()
+  const material=new MeshStandardMaterial(),calls=[]
+  const skin=skinPrograms(renderer,()=>{
+    calls.push('submit')
+    return [{isReady:()=>true}]
+  },()=>calls.push('draw'),()=>({
+    ready:()=>true,dispose(){calls.push('release');gl.isContextLost=()=>true}
+  }))
+  setSkinDetails(material,false,false)
+  skin.defer(material)
+  setSkinDetails(material,true,false)
+  skin.defer(material)
+  await skin.ready
+  assert.equal(skin.ready,undefined)
+  assert.deepEqual(calls,['submit','release'])
+})
+
+test('an unavailable cache context falls back to the live program',async t=>{
+  const warn=t.mock.method(console,'warn',()=>{})
+  for(const phase of ['create','poll','dispose']){
+    const material=new MeshStandardMaterial()
+    let calls=0,draws=0,released=0
+    const fail=()=>{throw Error('no auxiliary context')}
+    const skin=skinPrograms(fakeRenderer(),()=>{
+      calls++
+      return [{isReady:()=>true}]
+    },()=>draws++,()=>phase==='create'?fail():{
+      ready:()=>phase==='poll'?fail():true,
+      dispose(){released++;if(phase==='dispose')fail()}
+    })
+    setSkinDetails(material,false,false)
+    skin.defer(material)
+    setSkinDetails(material,true,true)
+    skin.defer(material)
+    await skin.ready
+    assert.equal(skin.ready,undefined)
+    assert.equal(calls,2)
+    assert.equal(released,phase==='create'?0:1)
+    assert.equal(draws,1)
+  }
+  assert.equal(warn.mock.callCount(),3)
+})
+
 test('a failed precompile falls through to drawing without retrying every frame',t=>{
   const warn=t.mock.method(console,'warn',()=>{})
   const material=new MeshStandardMaterial()
@@ -178,15 +352,19 @@ test('initial compile borrows only visible meshes and restores the active target
     else globalThis.cancelAnimationFrame=cancel
   })
   const compile=first=>pipeline.compileSkin(body,camera,scene,first)
+  assert.equal(pipeline.skinPass,'screen')
   assert.deepEqual(compile(true),[body.material.uuid,...outfit.material.map(m=>m.uuid)])
   assert.equal(linear,false)
   assert.equal(body.parent,scene)
   assert.equal(accessory.parent,body)
   assert.equal(outfit.parent,scene)
   pipeline.apply({quality:qualitySet('High')})
+  assert.equal(pipeline.skinPass,'linear-shadows')
   assert.deepEqual(compile(false),[body.material.uuid])
   assert.equal(linear,true)
   assert.equal(target,null)
+  pipeline.apply({quality:qualitySet('Medium')})
+  assert.equal(pipeline.skinPass,'linear')
   renderer.compile=()=>{throw Error('compile failed')}
   assert.throws(()=>compile(true),/compile failed/)
   assert.equal(target,null)

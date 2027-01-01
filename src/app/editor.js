@@ -54,7 +54,7 @@ import {rememberTabWorkspace,tabSavedProject,workspaceFileTarget} from './worksp
 import {bindDialogs} from './dialogs.js'
 import {h,span,button,$,readFile,slug} from './ui.js'
 import {preference} from './preferences.js'
-import {capture,thumbnail} from './photo.js'
+import {capture,projectThumbnail} from './photo.js'
 import {workshop} from '../accessories/workshop.js'
 import {freeze,sameValue} from './snapshots.js'
 
@@ -498,7 +498,7 @@ const ctx={
       // Only settled drapes have rest snapshots. Keep the cache for hidden
       // garments too, before the temporary publication layers replace them.
       const cloth=ctx.clothing.previewSnapshot()
-      const thumb=await ctx.motion.still(()=>thumbnail(ctx))
+      const thumb=await projectThumbnail(ctx)
       const edited=ctx.files.dirty()
       const savedId=await saveProject(snapshot,thumb,id,fork,cloth)
       if(!id||edited)work(id?'saved':edited?'createdEdited':'created','',savedId)

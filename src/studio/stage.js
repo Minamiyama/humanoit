@@ -21,7 +21,7 @@ import {graphicsRecovery} from './graphics-recovery.js'
 import {qualityPipeline} from './quality-pipeline.js'
 import {currentQuality} from './quality.js'
 import {createHDRIGroundShadow,groundShadowCasters} from './hdri-ground-shadow.js'
-import {skinPrograms} from './skin-programs.js'
+import {skinPrograms,warmSkin} from './skin-programs.js'
 import {sceneBackground} from './scene-background.js'
 import {panoramaDefaults} from './background-settings.js'
 import {suspendSceneBackground} from './ground-projection.js'
@@ -89,7 +89,7 @@ export async function createStage(host,body,{
   let camera=new T.PerspectiveCamera(20,1,.012,80)
   const renderer=new T.WebGLRenderer({antialias:!safeGraphics,alpha:true,powerPreference:'high-performance',preserveDrawingBuffer:true})
   renderer.setPixelRatio(safeGraphics?1:Math.min(devicePixelRatio,2))
-  let quality,skin,safeMaterial,ready=false,comparison,castShadowRenderer,shadowDirty=true,shadowMode=null
+  let quality,skin,primeDigitCard,safeMaterial,ready=false,comparison,castShadowRenderer,shadowDirty=true,shadowMode=null
   const graphics=onGraphics&&graphicsRecovery(renderer,{
     safe:safeGraphics,report:onGraphics,cancel:()=>{skin?.cancel();quality?.cancel();comparison?.stop()},redraw:render
   })
@@ -292,12 +292,19 @@ export async function createStage(host,body,{
     if(camera.near!==near){camera.near=near;camera.updateProjectionMatrix()}
   }
   let preview=null,orbitFrame=0,lastFloor=0,lastPhotoGroundLevel
-  if(asyncSkin&&!safeGraphics)skin=skinPrograms(renderer,first=>{
-    // Prepare the same pass (including strand shadows) as the next draw.
-    prepareMaterials(renderer,camera)
-    try{return quality.compileSkin(figure.mesh,camera,scene,first)}
-    finally{materials.restore()}
-  },render)
+  if(asyncSkin&&!safeGraphics){
+    function prepare(compile,first){
+      // Prepare the same pass (including strand shadows) as the next draw.
+      prepareMaterials(renderer,camera)
+      try{return compile(figure.mesh,camera,scene,first)}
+      finally{materials.restore()}
+    }
+    // Limit this cache workaround to Chromium (including HeadlessChrome).
+    // Other engines may pay for two full compiles without sharing a cache.
+    const prime=/(?:Chrome|Chromium)\//.test(navigator.userAgent)?()=>prepare(quality.primeSkin):undefined
+    skin=skinPrograms(renderer,first=>prepare(quality.compileSkin,first),render,prime)
+    if(skin&&prime)primeDigitCard=(mesh,camera,scene)=>warmSkin(()=>quality.primeSkin(mesh,camera,scene,true))
+  }
   // A lower resolution alone still compiles the shaders that may have
   // failed. Use one unlit material for this draw only, with no shadow maps,
   // offscreen buffers or temporal passes. Leave the actual scene intact.
@@ -402,7 +409,7 @@ export async function createStage(host,body,{
       const {mesh,surface,group}=figure
       const visible=group.visible&&mesh.visible&&mesh.layers.test(camera.layers)
       const material=visible&&mesh.material===surface.material&&mesh.material.visible?mesh.material:null
-      if(skin.defer(material,scene.environment))return
+      if(skin.defer(material,scene.environment,quality.skinPass))return
     }
     // Keep the live camera marked for all deferred temporal samples.
     // Stills, board views and library portraits use their full detail.
@@ -637,7 +644,7 @@ export async function createStage(host,body,{
   }
   const releaseShadowStats=registerSceneShadowStats(quality.stats)
   return {renderer,quality,background,get safeGraphics(){return !!graphics?.safe},setPreview,get camera(){return camera},setProjection,setLens,setOptics,padding,orbit,scene,frame,render,update,previewSurface,previewSkin,onRender,onUpdate,light,floor,figure,compare,clearComparison,
-    get skinReady(){return skin?.ready},
+    primeDigitCard,get skinReady(){return skin?.ready},
     get lensNear(){return lensNear},setCropDepth,get cropDepth(){return cropDepth},get cropGate(){return cropGate},
     get floors(){return reference?[floor.floor,reference.floor.floor]:[floor.floor]},
     get pipeline(){return pipeline},previewPipeline,previewBackdrop,

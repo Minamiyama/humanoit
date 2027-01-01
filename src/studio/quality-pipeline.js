@@ -4,6 +4,7 @@ import {frameBudget} from './frame-budget.js'
 import * as T from 'three'
 import {vertexShader,glareShader,compositeShader,resolveShader} from './quality-glsl.js'
 import {currentQuality,renderDimensions} from './quality.js'
+import {linkBeforeQueries} from './skin-programs.js'
 
 const sceneSamples=[[0,0],[.375,.125],[-.125,.375],[-.375,-.125],[.125,-.375]]
 const shader=(fragmentShader,bindings)=>{
@@ -105,6 +106,44 @@ export function qualityPipeline(renderer,restoreMaterials,onPreviewRefresh){
       const materials=renderer.compile(batch,camera,scene)
       return Array.from(materials,m=>renderer.properties.get(m).currentProgram)
     }finally{if(live)renderer.setRenderTarget(output)}
+  }
+  function primeSkin(mesh,camera,scene,card=false){
+    if(!card)cancel()
+    // WebGL programs belong to their context. Only the browser's compiled
+    // shader cache is shared. Never draw or bind live targets on this canvas.
+    const compiler=new T.WebGLRenderer({powerPreference:'high-performance'})
+    const gl=compiler.getContext()
+    let material
+    function dispose(){
+      material?.dispose()
+      compiler.dispose()
+      if(!gl.isContextLost())compiler.forceContextLoss()
+    }
+    try{
+      // Match Three's output transform for the linear pass or the screen.
+      // Preset cards always use a shadowed offscreen target.
+      const linear=card||live
+      compiler.outputColorSpace=linear?T.LinearSRGBColorSpace:renderer.outputColorSpace
+      compiler.toneMapping=linear?T.NoToneMapping:renderer.toneMapping
+      compiler.shadowMap.enabled=card||renderer.shadowMap.enabled
+      compiler.shadowMap.type=renderer.shadowMap.type
+      material=mesh.material.clone()
+      material.defines={...mesh.material.defines}
+      material.onBeforeCompile=mesh.material.onBeforeCompile
+      const body=new T.Mesh(mesh.geometry,material)
+      linkBeforeQueries(compiler,()=>compiler.compile(body,camera,scene))
+      const program=compiler.properties.get(material).currentProgram
+      const extension=gl.getExtension('KHR_parallel_shader_compile')
+      gl.flush()
+      function ready(){
+        if(!extension||gl.isContextLost())return true
+        if(!program.isReady())return false
+        // Resolve the completed link before releasing the temporary context.
+        gl.getProgramParameter(program.program,gl.LINK_STATUS)
+        return true
+      }
+      return {ready,dispose}
+    }catch(error){dispose();throw error}
   }
   function draw(scene,camera,orbit,look,still=false){
     cancel()
@@ -286,5 +325,7 @@ export function qualityPipeline(renderer,restoreMaterials,onPreviewRefresh){
     budget.dispose()
     for(const t of [...full,...fast,display,...buffer,geometry,filter,resolve,composite,present])t.dispose()
   }
-  return {draw,apply,compileSkin,stats,dispose,cancel,get capture(){return diffusion?.capture}}
+  return {draw,apply,compileSkin,primeSkin,stats,dispose,cancel,
+    get skinPass(){return live?(renderer.shadowMap.enabled?'linear-shadows':'linear'):'screen'},
+    get capture(){return diffusion?.capture}}
 }

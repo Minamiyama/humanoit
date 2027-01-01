@@ -191,30 +191,33 @@ test('a saved detail warms once per output pass and environment, independent of 
 })
 
 test('skinReady covers both links even when the live context misses the shared cache',async()=>{
-  const material=new MeshStandardMaterial()
+  const material=new MeshStandardMaterial(),progress=[]
   let submitted,live=false,draws=0,disposed=false
   const next=new Promise(resolve=>{submitted=resolve})
   const skin=skinPrograms(fakeRenderer(),first=>{
     if(!first)submitted()
     return [{isReady:()=>first||live}]
-  },()=>draws++,()=>({ready:()=>true,dispose:()=>{disposed=true}}))
+  },()=>draws++,()=>({ready:()=>true,dispose:()=>{disposed=true}}),(...step)=>progress.push(step))
   setSkinDetails(material,false,false)
   skin.defer(material)
   setSkinDetails(material,true,true)
   assert.ok(skin.defer(material))
+  assert.deepEqual(progress,[[3,1,2]])
   const pending=skin.ready
   await next
+  assert.deepEqual(progress,[[3,1,2],[3,2,2]])
   assert.equal(disposed,true)
   assert.equal(skin.ready,pending)
   assert.equal(draws,0)
   live=true
   await pending
+  assert.deepEqual(progress,[[3,1,2],[3,2,2],[]])
   assert.equal(draws,1)
   assert.equal(skin.ready,undefined)
 })
 
 test('rapid toggles skip intermediate compiles and can be canceled before allocation',async()=>{
-  const material=new MeshStandardMaterial()
+  const material=new MeshStandardMaterial(),progress=[]
   let submissions=0,started=0,draws=0
   const skin=skinPrograms(fakeRenderer(),()=>{
     submissions++
@@ -222,7 +225,7 @@ test('rapid toggles skip intermediate compiles and can be canceled before alloca
   },()=>draws++,()=>{
     started++
     return {ready:()=>true,dispose(){}}
-  })
+  },(...step)=>progress.push(step))
   setSkinDetails(material,false,false)
   skin.defer(material)
   setSkinDetails(material,false,true)
@@ -234,6 +237,7 @@ test('rapid toggles skip intermediate compiles and can be canceled before alloca
   const last=skin.ready
   skin.cancel()
   await Promise.all([old,last])
+  assert.deepEqual(progress,[[1,1,2],[],[3,1,2],[]])
   assert.equal(started,0)
   assert.equal(submissions,1)
   assert.equal(draws,0)

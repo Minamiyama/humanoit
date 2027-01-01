@@ -36,7 +36,7 @@ export async function warmSkin(prepare){
 
 // Keep the last frame while a new skin program links. Three's compileAsync
 // keeps polling the material even if an edit replaces it or closes the stage.
-export function skinPrograms(renderer,submit,render,prime){
+export function skinPrograms(renderer,submit,render,prime,onProgress){
   const gl=renderer.getContext()
   if(!gl.getSupportedExtensions()?.includes(parallel))return
   // Three non-empty detail combinations per pass. A promise is a warmup,
@@ -52,6 +52,7 @@ export function skinPrograms(renderer,submit,render,prime){
   }
   async function wait(job){
     const {variant}=job
+    onProgress?.(job.details,1,variant?2:1)
     if(variant){
       // Coalesce rapid toggles before allocating a context. Only the
       // current edit may submit a program to the live renderer.
@@ -61,18 +62,25 @@ export function skinPrograms(renderer,submit,render,prime){
       await Promise.race([variants.get(variant),new Promise(stop=>job.stop=stop)])
       if(!current(job))return
       variants.set(variant,true)
+      onProgress?.(job.details,2,2)
     }
     try{
       const programs=job.programs??submit(false)
       await poll(()=>!current(job)||programs.every(linked))
     }catch(error){console.warn('Skin precompile unavailable.',error)}
     if(!current(job))return
-    pending=null
+    stop()
     render()
   }
+  function stop(){
+    if(!pending)return
+    pending.stop?.()
+    pending=null
+    onProgress?.()
+  }
   function cancel(){
-    pending?.stop?.()
-    pending=version=environment=pass=undefined
+    stop()
+    version=environment=pass=undefined
     variants.clear()
   }
   function defer(material,lighting,output){
@@ -81,8 +89,7 @@ export function skinPrograms(renderer,submit,render,prime){
     version=material?.version
     environment=lighting
     pass=output
-    pending?.stop?.()
-    pending=null
+    stop()
     if(!material)return
     try{
       const {SKIP_HAND_DETAIL,SKIP_FOOT_DETAIL}=material.defines
@@ -90,13 +97,13 @@ export function skinPrograms(renderer,submit,render,prime){
       // Output encoding, shadows and IBL can change without a new material.
       const variant=details&&`${details}/${pass}/${!!lighting}`
       if(!first&&prime&&variant&&variants.get(variant)!==true&&gl.getExtension(parallel)){
-        pending={variant}
+        pending={variant,details}
       }else{
         const programs=submit(first)
         first=false
         if(variant)variants.set(variant,true)
         if(!gl.getExtension(parallel)||programs.every(linked))return false
-        pending={programs}
+        pending={programs,details}
       }
       pending.done=wait(pending)
       return true

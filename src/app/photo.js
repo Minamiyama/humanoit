@@ -83,7 +83,13 @@ export function thumbnail(ctx){
 // A thumbnail draws synchronously. Saving during a first detail edit must
 // not force that draw to link ahead of the pending viewport program.
 export async function projectThumbnail(ctx){
+  if(ctx.stage.skinReady)ctx.progress?.('snapshot',ctx.skinLabel||'Waiting for viewport…')
   while(ctx.stage.skinReady)await ctx.stage.skinReady
+  if(ctx.progress){
+    await ctx.progress('preview')
+    // A lighting update can queue another link during the label's paint.
+    while(ctx.stage.skinReady)await ctx.stage.skinReady
+  }
   return ctx.motion.still(()=>thumbnail(ctx))
 }
 export function capture(ctx,{size=preference('captureSize'),transparent=preference('transparentPNG')}={}){

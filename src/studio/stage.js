@@ -83,7 +83,7 @@ export function syncComparisonPipeline(reference,appearance,pipeline){
 }
 
 export async function createStage(host,body,{
-  panOnDrag=false,asyncSkin=false,safeGraphics=false,onGraphics,onReflectionStatus,syntheticComparison=false
+  panOnDrag=false,asyncSkin=false,safeGraphics=false,onGraphics,onSkinProgress,onReflectionStatus,syntheticComparison=false
 }={}){
   const scene=new T.Scene()
   let camera=new T.PerspectiveCamera(20,1,.012,80)
@@ -302,7 +302,7 @@ export async function createStage(host,body,{
     // Limit this cache workaround to Chromium (including HeadlessChrome).
     // Other engines may pay for two full compiles without sharing a cache.
     const prime=/(?:Chrome|Chromium)\//.test(navigator.userAgent)?()=>prepare(quality.primeSkin):undefined
-    skin=skinPrograms(renderer,first=>prepare(quality.compileSkin,first),render,prime)
+    skin=skinPrograms(renderer,first=>prepare(quality.compileSkin,first),render,prime,onSkinProgress)
     if(skin&&prime)primeDigitCard=(mesh,camera,scene)=>warmSkin(()=>quality.primeSkin(mesh,camera,scene,true))
   }
   // A lower resolution alone still compiles the shaders that may have

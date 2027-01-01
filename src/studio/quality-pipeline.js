@@ -86,6 +86,26 @@ export function qualityPipeline(renderer,restoreMaterials,onPreviewRefresh){
     if(live!==!!profile){valid=false;live=!!profile;trim()}
     if(!profile&&active)clear()
   }
+  function compileSkin(mesh,camera,scene,first){
+    // Three compiles hidden descendants too. Borrow visible leaves for one
+    // traversal without reparenting them or changing the live scene.
+    const batch=new T.Group()
+    batch.children.push(mesh.children.length?new T.Mesh(mesh.geometry,mesh.material):mesh)
+    if(first)scene.traverseVisible(node=>{
+      if(!node.isMesh||node===mesh||node.children.length||!node.layers.test(camera.layers))return
+      const m=node.material
+      if(Array.isArray(m)?m.every(part=>part.visible):m.visible)batch.children.push(node)
+    })
+    // The render target selects the shader's output color space. Restore it
+    // as soon as Three queues the programs, before waiting on the driver.
+    cancel()
+    const output=renderer.getRenderTarget()
+    try{
+      if(live)renderer.setRenderTarget(full[0])
+      const materials=renderer.compile(batch,camera,scene)
+      return Array.from(materials,m=>renderer.properties.get(m).currentProgram)
+    }finally{if(live)renderer.setRenderTarget(output)}
+  }
   function draw(scene,camera,orbit,look,still=false){
     cancel()
     const output=renderer.getRenderTarget()
@@ -266,5 +286,5 @@ export function qualityPipeline(renderer,restoreMaterials,onPreviewRefresh){
     budget.dispose()
     for(const t of [...full,...fast,display,...buffer,geometry,filter,resolve,composite,present])t.dispose()
   }
-  return {draw,apply,stats,dispose,cancel,get capture(){return diffusion?.capture}}
+  return {draw,apply,compileSkin,stats,dispose,cancel,get capture(){return diffusion?.capture}}
 }
